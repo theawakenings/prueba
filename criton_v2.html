@@ -1,0 +1,562 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Critón · Platón</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    background:#060402;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    min-height:100vh;
+    font-family:monospace;
+  }
+  .titulo { color:#b48c46; font-size:11px; letter-spacing:4px; text-transform:uppercase; margin-bottom:10px; }
+  canvas { display:block; image-rendering:pixelated; image-rendering:crisp-edges; width:800px; max-width:100vw; height:auto; }
+  .pie { color:#5a4428; font-size:9px; letter-spacing:1px; margin-top:8px; }
+  @media(max-width:820px){ canvas{ width:100vw; } }
+</style>
+</head>
+<body>
+<p class="titulo">Critón · Platón</p>
+<canvas id="c"></canvas>
+<p class="pie">— Atenas, 399 a.C. —</p>
+<script>
+const cv = document.getElementById('c');
+const g  = cv.getContext('2d');
+const E  = 4;
+const CW = 100, CH = 64;
+cv.width  = CW*E;
+cv.height = CH*E;
+
+// ── Paleta ────────────────────────────────────────────────────────────────────
+const C = {
+  negro:'#060402', piedraOsc:'#1c1308', piedraMed:'#2e2010', piedraLuz:'#463218',
+  rejaF:'#261808', rejaFLuz:'#443012', rejaFSom:'#120a04', rejaT:'#1c1208',
+  piel:'#b68752', pielOsc:'#846030', tunica:'#cabe a0', tunicaOsc:'#918770',
+  tunicaSom:'#55503c', pelo:'#463620', peloBlanc:'#c0b6a2', barbaB:'#b2a894',
+  suelo:'#161008', sueloMed:'#231808', cama:'#342412', paja:'#584618',
+  oro:'#d7aa1c', oroLuz:'#fcda3a', manto:'#6c5632', copa:'#a88a3c',
+  copaLuz:'#d2b45a', veneno:'#508c3c', guardArm:'#585858', guardLuz:'#828282',
+};
+
+// ── Escenas ───────────────────────────────────────────────────────────────────
+// INTRO → DIALOGO → CRITON_SALE → AMANECER → GUARDIA_ENTRA →
+// VENENO → GUARDIA_SALE → SOLO → MUERTE
+let escena = 'INTRO';
+let tick = 0, tiempo = 0;
+
+// Posiciones
+let critonX    = -12;  // Criton empieza fuera izquierda
+let guardiaX   = 105;  // Guardia empieza fuera derecha
+let critonSale = false;
+let guardSale  = false;
+let soloTick   = 0;    // tiempo que Socrates esta solo
+
+// Animacion veneno
+let bebiendo = false, bebiendoTick = 0;
+let cuentaVeneno = 15; // 15 segundos solo antes de morir
+let ticksVeneno  = 0;
+let fadeNegro = 0, muerto = false;
+let luzAmanecer = 0;
+
+// Dialogo
+const DIALOGOS = [
+  'CRITON: Socrates, debes escapar.',
+  'CRITON: He sobornado al guardia.',
+  'CRITON: Hay un barco esperando.',
+  'SOCRATES: No puedo, Criton.',
+  'SOCRATES: Debo obedecer las leyes.',
+  'SOCRATES: Seria una injusticia huir.',
+  'CRITON: Pero moriras al amanecer!',
+  'SOCRATES: Todos morimos, amigo mio.',
+  'SOCRATES: La virtud vale mas que la vida.',
+  'CRITON: ...(silencio)',
+];
+let dialogoIdx=0, charIdx=0, tickDialogo=0, textoVisible='';
+
+// Antorcha
+let flickerAlpha=0.9, flickerOffset=0, radioHalo=110;
+
+function actualizarAntorcha(){
+  flickerOffset = Math.floor(Math.random()*5)-2;
+  flickerAlpha  = 0.60+Math.random()*0.40;
+  radioHalo     = 95+Math.floor(Math.random()*30);
+}
+
+function torchX(){ return (critonX+10)*E; }
+function torchY(){ return 22*E; }
+
+// ── Maquina de estados ────────────────────────────────────────────────────────
+function actualizarNarrativa(){
+  switch(escena){
+
+    case 'INTRO':
+      if(critonX < 14) critonX++;
+      if(critonX >= 14 && tick > 50){ escena='DIALOGO'; tick=0; }
+      break;
+
+    case 'DIALOGO':
+      tickDialogo++;
+      if(tickDialogo%3===0 && dialogoIdx<DIALOGOS.length){
+        const linea = DIALOGOS[dialogoIdx];
+        if(charIdx < linea.length){
+          charIdx++; textoVisible = linea.substring(0,charIdx);
+        } else if(tickDialogo%55===0){
+          dialogoIdx++; charIdx=0; textoVisible='';
+        }
+      }
+      if(dialogoIdx >= DIALOGOS.length){
+        escena='CRITON_SALE'; tick=0; textoVisible='';
+      }
+      break;
+
+    case 'CRITON_SALE':
+      // Criton camina hacia la izquierda y sale de pantalla
+      critonX--;
+      if(critonX < -15){
+        escena='AMANECER'; tick=0;
+      }
+      break;
+
+    case 'AMANECER':
+      luzAmanecer += 0.004;
+      if(luzAmanecer >= 1){ luzAmanecer=1; escena='GUARDIA_ENTRA'; tick=0; }
+      break;
+
+    case 'GUARDIA_ENTRA':
+      // Guardia entra desde la derecha hasta x=72
+      if(guardiaX > 72) guardiaX--;
+      if(guardiaX <= 72 && tick > 30){
+        escena='VENENO'; tick=0; bebiendoTick=0;
+      }
+      break;
+
+    case 'VENENO':
+      bebiendoTick++;
+      // A los 15 frames Socrates toma la copa
+      if(bebiendoTick === 15) bebiendo = true;
+      // El guardia espera 50 frames y luego se va
+      if(bebiendoTick > 50){
+        escena='GUARDIA_SALE'; tick=0;
+      }
+      break;
+
+    case 'GUARDIA_SALE':
+      // Guardia camina hacia la derecha y sale
+      guardiaX++;
+      if(guardiaX > 108){
+        escena='SOLO'; tick=0; soloTick=0;
+      }
+      break;
+
+    case 'SOLO':
+      // Socrates queda solo 15 segundos (15*12 frames a 80ms = ~15s)
+      soloTick++;
+      ticksVeneno++;
+      if(ticksVeneno % 12 === 0 && cuentaVeneno > 0) cuentaVeneno--;
+      if(cuentaVeneno <= 0){
+        escena='MUERTE'; tick=0;
+      }
+      break;
+
+    case 'MUERTE':
+      fadeNegro += 0.012;
+      if(fadeNegro >= 1){ fadeNegro=1; muerto=true; }
+      break;
+  }
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+function px(x,y,w,h,color){ g.fillStyle=color; g.fillRect(x,y,w,h); }
+
+// ── Pared ─────────────────────────────────────────────────────────────────────
+function dibujarPared(){
+  const bw=12*E, bh=6*E;
+  for(let f=0;f<9;f++){
+    const ox=(f%2===0)?0:6*E;
+    for(let col=-bw;col<CW*E+bw;col+=bw){
+      const x=col+ox, y=f*bh;
+      px(x,y,bw-E,bh-E,C.piedraOsc);
+      px(x,y,bw-E,E,C.piedraLuz);
+      px(x,y,E,bh-E,C.piedraMed);
+      px(x+bw-E,y,E,bh,C.negro);
+      px(x,y+bh-E,bw,E,C.negro);
+      px(x+3*E,y+2*E,3*E,2*E,'#241908');
+    }
+  }
+}
+
+// ── Ventana ───────────────────────────────────────────────────────────────────
+function dibujarVentana(){
+  const vx=70*E,vy=2*E,vw=18*E,vh=14*E;
+  px(vx-E,vy-E,vw+2*E,vh+2*E,C.piedraMed);
+  if(luzAmanecer<0.05){
+    px(vx,vy,vw,vh,'#0a0a12');
+  } else {
+    const r=Math.min(255,(20+luzAmanecer*180)|0);
+    const gv=Math.min(255,(20+luzAmanecer*120)|0);
+    const b=Math.min(255,(30+luzAmanecer*80)|0);
+    px(vx,vy,vw,vh,`rgb(${r},${gv},${b})`);
+    // Rayo de luz del amanecer sobre el suelo
+    if(luzAmanecer>0.3){
+      const la=(luzAmanecer-0.3)/0.7;
+      g.fillStyle=`rgba(220,160,80,${(la*0.18).toFixed(3)})`;
+      g.beginPath();
+      g.moveTo(vx,vy+vh);
+      g.lineTo(vx+vw,vy+vh);
+      g.lineTo(vx+vw+10*E,CH*E);
+      g.lineTo(vx-10*E,CH*E);
+      g.fill();
+    }
+  }
+  px(vx+vw/2-E/2,vy,E,vh,C.piedraOsc);
+  px(vx,vy+vh/2-E/2,vw,E,C.piedraOsc);
+}
+
+// ── Suelo ─────────────────────────────────────────────────────────────────────
+function dibujarSuelo(){
+  const sy=50*E;
+  px(0,sy,CW*E,CH*E-sy,C.suelo);
+  for(let y=sy;y<CH*E;y+=5*E) px(0,y,CW*E,E/2,C.negro);
+  for(let x=0;x<CW*E;x+=10*E) px(x,sy,E/2,CH*E-sy,C.negro);
+  px(8*E,sy,24*E,3*E,C.sueloMed);
+}
+
+// ── Cama ──────────────────────────────────────────────────────────────────────
+function dibujarCama(){
+  px(66*E,42*E,26*E,6*E,C.cama);
+  px(66*E,42*E,26*E,E,'#413016');
+  px(67*E,40*E,24*E,3*E,C.paja);
+  for(let i=0;i<6;i++) px((68+i*4)*E,40*E,E/2,3*E,'#6c5523');
+  px(67*E,47*E,2*E,3*E,C.cama);
+  px(88*E,47*E,2*E,3*E,C.cama);
+}
+
+// ── Moneda ────────────────────────────────────────────────────────────────────
+function dibujarMoneda(){
+  const mx=36*E, my=52*E;
+  g.fillStyle='rgba(0,0,0,0.43)';
+  g.beginPath(); g.ellipse(mx+E/2,my+E,2*E,E/2,0,0,Math.PI*2); g.fill();
+  px(mx,my,3*E,3*E,'#a07608');
+  px(mx,my,3*E,2*E,C.oro);
+  px(mx+E/2,my+E/4,E,E/2,C.oroLuz);
+  px(mx+E,my+E/4,E/2,2*E,'#9b7608');
+  px(mx+E/2,my+3*E/4,E+E/2,E/2,'#9b7608');
+}
+
+// ── Rejas 3D ──────────────────────────────────────────────────────────────────
+function dibujarRejas3D(){
+  const rx=40*E, alto=50*E;
+  for(let i=0;i<8;i++){
+    const x=rx+i*4*E+E/2+2;
+    px(x,2,E/2,alto-2,C.rejaT);
+  }
+  px(rx+2,16*E+2,7*4*E+E/2,E/2,C.rejaT);
+  px(rx+2,34*E+2,7*4*E+E/2,E/2,C.rejaT);
+  for(let i=0;i<8;i++){
+    const x=rx+i*4*E;
+    px(x+E+E/2,0,E/2,alto,C.rejaFSom);
+    px(x,0,E+E/2,alto,C.rejaF);
+    px(x,0,E/2,alto,C.rejaFLuz);
+    g.fillStyle='rgba(90,62,20,0.24)'; g.fillRect(x+E/2,0,E/2,alto);
+  }
+  for(const ty of [16*E,34*E]){
+    px(rx,ty+2*E,7*4*E+E+E/2,E/2,C.rejaFSom);
+    px(rx,ty,7*4*E+E+E/2,2*E,C.rejaF);
+    px(rx,ty,7*4*E+E+E/2,E/2,C.rejaFLuz);
+  }
+  const lx=rx+4*4*E-E, ly=23*E;
+  px(lx,ly,4*E,4*E,'#4b3712');
+  px(lx,ly,4*E,E,'#76581c');
+  px(lx+E,ly+E,E*2,E*2,C.negro);
+  px(lx+E,ly,2*E,E/2,'#9e802d');
+}
+
+// ── Copa ──────────────────────────────────────────────────────────────────────
+function dibujarCopa(x,y){
+  px(x,y+3*E,3*E,E,C.copa);
+  px(x+E,y+2*E,E,2*E,C.copa);
+  px(x-E,y,5*E,3*E,C.copa);
+  px(x-E,y,5*E,E/2,C.copaLuz);
+  px(x-E+E/2,y+E/2,4*E,E+E/2,C.veneno);
+  px(x-E+E/2,y+E/2,4*E,E/2,'#64a850');
+}
+
+// ── Halo antorcha ─────────────────────────────────────────────────────────────
+function dibujarHalo(){
+  // Si Criton ya salio, la antorcha desaparece — oscuridad total excepto la ventana
+  if(escena==='CRITON_SALE' && critonX < -5) return;
+  if(['AMANECER','GUARDIA_ENTRA','VENENO','GUARDIA_SALE','SOLO','MUERTE'].includes(escena) && critonX < -5) return;
+  const cx=torchX(), cy=torchY();
+  const capas=[
+    {r:radioHalo*3,a:8,rgb:[170,80,0]},{r:radioHalo*2,a:20,rgb:[205,110,0]},
+    {r:radioHalo,a:42,rgb:[238,148,8]},{r:radioHalo/2,a:65,rgb:[255,198,45]},
+  ];
+  for(const c of capas){
+    const a=Math.min(1,c.a*flickerAlpha/255);
+    g.fillStyle=`rgba(${c.rgb[0]},${c.rgb[1]},${c.rgb[2]},${a.toFixed(3)})`;
+    g.beginPath(); g.ellipse(cx,cy,c.r,c.r/2,0,0,Math.PI*2); g.fill();
+  }
+}
+
+// ── Llama antorcha ────────────────────────────────────────────────────────────
+function dibujarLlama(){
+  if(escena==='CRITON_SALE' && critonX < -5) return;
+  if(['AMANECER','GUARDIA_ENTRA','VENENO','GUARDIA_SALE','SOLO','MUERTE'].includes(escena) && critonX < -5) return;
+  const fx=torchX()+flickerOffset, fy=torchY();
+  px(torchX()-E/2,fy,E,E*5,'#583414');
+  px(torchX()-E,fy-E,E*2,E*2,'#6c3e16');
+  g.fillStyle='rgba(195,68,0,0.9)'; g.fillRect(fx-E/2,fy-E*4,E,E*3);
+  g.fillStyle=`rgba(238,135,0,${(0.85*flickerAlpha).toFixed(2)})`; g.fillRect(fx-E/2,fy-E*6,E,E*2);
+  g.fillStyle=`rgba(255,225,45,${(0.76*flickerAlpha).toFixed(2)})`; g.fillRect(fx,fy-E*7+flickerOffset,E/2,E);
+  if(flickerAlpha>0.88){ g.fillStyle='rgba(255,255,140,0.68)'; g.fillRect(fx+E+flickerOffset,fy-E*5,E/2,E/2); }
+}
+
+// ── Critón ────────────────────────────────────────────────────────────────────
+function dibujarCriton(resp){
+  if(critonX < -14) return; // ya salio
+  const bx=critonX*E, by=50*E;
+  px(bx,by-E,3*E,E,C.pelo); px(bx+5*E,by-E,3*E,E,C.pelo);
+  px(bx,by-6*E,3*E,5*E,C.piel); px(bx+5*E,by-6*E,3*E,5*E,C.piel);
+  px(bx+2*E,by-6*E,E,5*E,C.pielOsc); px(bx+7*E,by-6*E,E,5*E,C.pielOsc);
+  px(bx-E,by-(16+resp)*E,11*E,(10+resp)*E,C.tunica);
+  px(bx+2*E,by-(16+resp)*E,E,(10+resp)*E,C.tunicaOsc);
+  px(bx+5*E,by-(16+resp)*E,E,(10+resp)*E,C.tunicaOsc);
+  px(bx+8*E,by-(16+resp)*E,E,(10+resp)*E,C.tunicaOsc);
+  px(bx-2*E,by-(16+resp)*E,3*E,(12+resp)*E,C.manto);
+  px(bx-E,by-8*E,11*E,E,C.pelo);
+  px(bx-2*E,by-(13+resp)*E,2*E,6*E,C.pielOsc);
+  px(bx+9*E,by-(18+resp)*E,2*E,8*E,C.piel);
+  px(bx+9*E,by-(22+resp)*E,3*E,4*E,C.piel);
+  px(bx+3*E,by-(18+resp)*E,3*E,3*E,C.piel);
+  px(bx+5*E,by-(18+resp)*E,E,3*E,C.pielOsc);
+  const hy=by-(24+resp)*E;
+  px(bx+2*E,hy,6*E,6*E,C.piel);
+  px(bx+2*E,hy,6*E,2*E,C.pelo);
+  px(bx+2*E,hy,E,4*E,C.pelo); px(bx+7*E,hy,E,4*E,C.pelo);
+  px(bx+2*E,hy+4*E,6*E,2*E,C.pelo);
+  px(bx+3*E,hy+4*E,4*E,E,'#5c4828');
+  px(bx+4*E,hy+2*E,E,E,C.negro); px(bx+6*E,hy+2*E,E,E,C.negro);
+  px(bx+4*E,hy+4*E,2*E,E/2,'#764823');
+}
+
+// ── Sócrates ──────────────────────────────────────────────────────────────────
+function dibujarSocrates(resp){
+  const bx=68*E;
+  const desplome=(escena==='MUERTE')?(fadeNegro*8|0):0;
+  const by=(42+desplome)*E;
+  px(bx,by-2*E,4*E,2*E,C.tunicaOsc); px(bx+7*E,by-2*E,4*E,2*E,C.tunicaOsc);
+  px(bx-E,by,3*E,E,C.piel); px(bx+9*E,by,3*E,E,C.piel);
+  px(bx-E,by,3*E,E/2,C.pelo); px(bx+9*E,by,3*E,E/2,C.pelo);
+  px(bx-E,by-(12+resp)*E,13*E,(10+resp)*E,C.tunica);
+  px(bx+2*E,by-(12+resp)*E,E,(10+resp)*E,C.tunicaOsc);
+  px(bx+6*E,by-(12+resp)*E,E,(10+resp)*E,C.tunicaOsc);
+  px(bx+10*E,by-(12+resp)*E,E,(10+resp)*E,C.tunicaOsc);
+  px(bx-E,by-(12+resp)*E,E,(10+resp)*E,C.tunicaSom);
+  px(bx-2*E,by-(12+resp)*E,2*E,8*E,C.manto);
+  px(bx+12*E,by-(12+resp)*E,2*E,8*E,C.manto);
+
+  // Copa — aparece desde VENENO en adelante
+  const tieneVeneno = ['VENENO','GUARDIA_SALE','SOLO','MUERTE'].includes(escena);
+  if(tieneVeneno){
+    const cy=bebiendo ? by-(18+resp)*E : by-(14+resp)*E;
+    dibujarCopa(bx+12*E,cy);
+  }
+
+  px(bx+12*E,by-(16+resp)*E,2*E,6*E,C.piel);
+  if(bebiendo){
+    px(bx+12*E,by-(20+resp)*E,3*E,5*E,C.piel);
+  } else {
+    px(bx+12*E,by-(18+resp)*E,3*E,3*E,C.piel);
+    px(bx+14*E,by-(20+resp)*E,E,2*E,C.pielOsc);
+  }
+  px(bx-2*E,by-(8+resp)*E,4*E,2*E,C.pielOsc);
+  px(bx+4*E,by-(14+resp)*E,3*E,3*E,C.piel);
+  px(bx+6*E,by-(14+resp)*E,E,3*E,C.pielOsc);
+  const hy=by-(20+resp)*E;
+  px(bx+2*E,hy,7*E,7*E,C.piel);
+  px(bx+2*E,hy+E,E,3*E,C.peloBlanc); px(bx+8*E,hy+E,E,3*E,C.peloBlanc);
+  px(bx+E,hy+2*E,E,4*E,'#aca292'); px(bx+9*E,hy+2*E,E,4*E,'#aca292');
+  px(bx+2*E,hy+4*E,7*E,4*E,C.barbaB);
+  px(bx+3*E,hy+4*E,5*E,2*E,'#d0c8b2');
+  // Ojos — cerrados al morir
+  if(escena==='MUERTE' && fadeNegro>0.4){
+    px(bx+3*E,hy+2*E,E,E/2,C.pielOsc);
+    px(bx+6*E,hy+2*E,E,E/2,C.pielOsc);
+  } else {
+    px(bx+3*E,hy+2*E,E,E,C.negro);
+    px(bx+6*E,hy+2*E,E,E,C.negro);
+  }
+  px(bx+3*E,hy+E,2*E,E/2,'#807262');
+  px(bx+6*E,hy+E,2*E,E/2,'#807262');
+  px(bx+4*E,hy+4*E-E/2,3*E,E/2,'#8e6234');
+}
+
+// ── Guardia ───────────────────────────────────────────────────────────────────
+function dibujarGuardia(resp){
+  if(guardiaX > 106) return; // fuera de pantalla
+  const bx=guardiaX*E, by=50*E;
+  px(bx,by-6*E,3*E,5*E,C.guardArm); px(bx+5*E,by-6*E,3*E,5*E,C.guardArm);
+  px(bx,by-6*E,E,5*E,C.guardLuz);   px(bx+5*E,by-6*E,E,5*E,C.guardLuz);
+  px(bx-E,by-(15+resp)*E,10*E,9*E,C.guardArm);
+  px(bx-E,by-(15+resp)*E,E,9*E,C.guardLuz);
+  px(bx-E,by-(15+resp)*E,10*E,E,C.guardLuz);
+  px(bx+8*E,by-(15+resp)*E,2*E,9*E,'#373737');
+  // Copa en mano — solo mientras no se la dió
+  if(escena==='GUARDIA_ENTRA'){
+    px(bx-3*E,by-(12+resp)*E,3*E,E,C.piel);
+    dibujarCopa(bx-6*E,by-(14+resp)*E);
+  } else {
+    // Brazo sin copa
+    px(bx-3*E,by-(12+resp)*E,3*E,E,C.piel);
+  }
+  px(bx+2*E,by-(17+resp)*E,3*E,3*E,C.piel);
+  px(bx+E,by-(22+resp)*E,6*E,6*E,C.guardArm);
+  px(bx+E,by-(22+resp)*E,6*E,E,C.guardLuz);
+  px(bx+E,by-(22+resp)*E,E,6*E,C.guardLuz);
+  px(bx+2*E,by-(20+resp)*E,4*E,2*E,C.negro);
+  px(bx+3*E,by-(24+resp)*E,2*E,3*E,'#a51919');
+}
+
+// ── Viñeta ────────────────────────────────────────────────────────────────────
+function dibujarVineta(){
+  const gr=6*E;
+  for(let i=0;i<gr;i++){
+    const a=(130*(gr-i)/gr/255).toFixed(3);
+    g.fillStyle=`rgba(0,0,0,${a})`;
+    g.fillRect(0,i,CW*E,1); g.fillRect(0,CH*E-1-i,CW*E,1);
+    g.fillRect(i,0,1,CH*E); g.fillRect(CW*E-1-i,0,1,CH*E);
+  }
+}
+
+// ── UI ────────────────────────────────────────────────────────────────────────
+function dibujarUI(){
+  g.font='8px monospace';
+
+  // Dialogo
+  if(escena==='DIALOGO' && textoVisible){
+    g.fillStyle='rgba(0,0,0,0.78)'; g.fillRect(0,CH*E-22,CW*E,22);
+    g.fillStyle='#bc9848'; g.fillText(textoVisible,6,CH*E-8);
+  }
+
+  // Criton se va — mensaje
+  if(escena==='CRITON_SALE'){
+    g.fillStyle='rgba(0,0,0,0.78)'; g.fillRect(0,CH*E-22,CW*E,22);
+    g.fillStyle='#8a7040';
+    g.fillText('Criton se retira en silencio...',6,CH*E-8);
+  }
+
+  // Amanecer
+  if(escena==='AMANECER'){
+    g.fillStyle='rgba(0,0,0,0.78)'; g.fillRect(0,CH*E-22,CW*E,22);
+    g.fillStyle='#a08840';
+    g.fillText('Amanece. Se acerca la hora.',6,CH*E-8);
+  }
+
+  // Guardia entra
+  if(escena==='GUARDIA_ENTRA'){
+    g.fillStyle='rgba(0,0,0,0.78)'; g.fillRect(0,CH*E-22,CW*E,22);
+    g.fillStyle='#a08840';
+    g.fillText('El guardia entra con la cicuta.',6,CH*E-8);
+  }
+
+  // Veneno
+  if(escena==='VENENO'){
+    g.fillStyle='rgba(0,0,0,0.78)'; g.fillRect(0,CH*E-22,CW*E,22);
+    g.fillStyle='#bc9848';
+    g.fillText(bebiendo ? 'SOCRATES: Gracias, amigo. (bebe la copa)' : 'GUARDIA: Es la hora, Socrates.',6,CH*E-8);
+  }
+
+  // Guardia sale
+  if(escena==='GUARDIA_SALE'){
+    g.fillStyle='rgba(0,0,0,0.78)'; g.fillRect(0,CH*E-22,CW*E,22);
+    g.fillStyle='#8a7040';
+    g.fillText('El guardia sale y cierra la puerta.',6,CH*E-8);
+  }
+
+  // Solo — cuenta regresiva
+  if(escena==='SOLO'){
+    g.fillStyle='rgba(0,0,0,0.78)'; g.fillRect(0,CH*E-22,CW*E,22);
+    g.fillStyle=cuentaVeneno>5?'#bc9848':'#dc3c28';
+    g.fillText('Socrates espera solo... '+cuentaVeneno+'s',6,CH*E-8);
+  }
+
+  // Nombre escena (esquina)
+  const nombres={
+    INTRO:'El visitante nocturno', DIALOGO:'El dialogo',
+    CRITON_SALE:'La despedida', AMANECER:'El amanecer',
+    GUARDIA_ENTRA:'El guardia', VENENO:'La cicuta',
+    GUARDIA_SALE:'El ultimo adios', SOLO:'La soledad',
+    MUERTE:''
+  };
+  g.fillStyle='rgba(120,90,40,0.55)';
+  g.font='7px monospace';
+  g.fillText(nombres[escena]||'',4,10);
+}
+
+// ── Texto final ───────────────────────────────────────────────────────────────
+function dibujarTextoFinal(){
+  g.fillStyle='#bc9848'; g.font='bold 10px monospace'; g.textAlign='center';
+  g.fillText('"La muerte no es lo que hay que temer,',CW*E/2,CH*E/2-20);
+  g.fillText('sino vivir sin honor."',CW*E/2,CH*E/2);
+  g.font='8px monospace'; g.fillStyle='#8c6e37';
+  g.fillText('— Socrates · Criton, Platon',CW*E/2,CH*E/2+22);
+  g.textAlign='left';
+}
+
+// ── Loop principal ────────────────────────────────────────────────────────────
+function frame(){
+  tick++; tiempo+=0.15;
+  actualizarAntorcha();
+  actualizarNarrativa();
+  const resp=Math.sin(tiempo)*1|0;
+
+  g.fillStyle=C.negro; g.fillRect(0,0,CW*E,CH*E);
+
+  dibujarHalo();
+  if(luzAmanecer>0){
+    g.fillStyle=`rgba(200,150,80,${(luzAmanecer*0.28).toFixed(3)})`;
+    g.fillRect(70*E,2*E,18*E,14*E);
+  }
+  dibujarPared();
+  dibujarVentana();
+  dibujarSuelo();
+  dibujarCama();
+  dibujarMoneda();
+  dibujarRejas3D();
+  dibujarSocrates(resp);
+  const guardiVisible=['GUARDIA_ENTRA','VENENO','GUARDIA_SALE'].includes(escena);
+  if(guardiVisible) dibujarGuardia(resp);
+  dibujarCriton(resp);
+  dibujarLlama();
+  dibujarVineta();
+  dibujarUI();
+
+  // Overlay oscuridad dinamica antorcha
+  const osc=Math.max(0,(70-flickerAlpha*55)/255);
+  g.fillStyle=`rgba(0,0,0,${osc.toFixed(3)})`; g.fillRect(0,0,CW*E,CH*E);
+
+  // Oscuridad extra cuando Criton se fue y no hay antorcha
+  if(['AMANECER','GUARDIA_ENTRA','VENENO','GUARDIA_SALE','SOLO','MUERTE'].includes(escena) && critonX < -5){
+    const extraOsc=Math.max(0,0.35-luzAmanecer*0.35);
+    if(extraOsc>0){ g.fillStyle=`rgba(0,0,0,${extraOsc.toFixed(3)})`; g.fillRect(0,0,CW*E,CH*E); }
+  }
+
+  // Fade muerte
+  if(fadeNegro>0){
+    g.fillStyle=`rgba(0,0,0,${Math.min(1,fadeNegro).toFixed(3)})`; g.fillRect(0,0,CW*E,CH*E);
+  }
+  if(muerto) dibujarTextoFinal();
+
+  setTimeout(frame,80);
+}
+
+frame();
+</script>
+</body>
+</html>
